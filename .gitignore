@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+# colcon build output
+ros2/drone_whiteboard_ws/build/
+ros2/drone_whiteboard_ws/install/
+ros2/drone_whiteboard_ws/log/
+# tensorboard / scratch
+runs/
+*.tmp
+.DS_Store
+
+# helper files from setup
+_kit/
