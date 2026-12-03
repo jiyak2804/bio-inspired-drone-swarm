@@ -6,7 +6,7 @@ Six drones cooperatively cover a 100 m × 100 m area with terrain, trees, rocks 
 |---|---|---|
 | Foundation | 3-D physics environment, terrain + obstacle generation, Firefly planner, Raven replanner, 2-D/3-D visualisation | Done |
 | 7 | 6-drone PPO trained from scratch; live ROS 2 / Gazebo deployment; sensor-fusion whiteboard (custom ROS 2 messages); FA/RA–PPO action blending | Done (tag `v1.0-stage7`) |
-| 8 | On-board sensors (LiDAR, ultrasonic, IMU) as PPO inputs; LiDAR-based safety layer; retrained policy; final evaluation | In progress |
+| 8 | On-board sensors (LiDAR, ultrasonic, IMU) as PPO inputs; LiDAR-based safety layer; warm-started policy; 10-seed final evaluation | Done (tag `v2.0`) |
 
 ---
 
@@ -26,7 +26,7 @@ flowchart LR
 - **Firefly Algorithm (FA)** – fireflies move toward brighter ones; brightness = predicted coverage. Produces each drone's waypoints at mission start.
 - **Raven Roosting (RA)** – periodically re-optimises the remaining waypoints from the shared coverage map.
 - **PPO** – Proximal Policy Optimization (Stable-Baselines3). Observes each drone's state (and, from Stage 8, its sensors) and outputs a 3-D velocity command per drone, every step.
-- **Blending** – `final = clip((1-α)·ppo + α·waypoint, -1, 1)`, default α = 0.35. This is inference-time blending; the policy itself was not trained on the plan.
+- **Blending** – `final = clip((1-α)·ppo + α·waypoint, -1, 1)`, α = 0.1 in the final system (the original default was 0.35; see the α sweep below). This is inference-time blending; the policy itself was not trained on the plan.
 
 Two simulators are used:
 
@@ -40,7 +40,7 @@ Two simulators are used:
 
 ## Results
 
-### Stage 7 – PPO controller (NumPy environment, one full mission)
+### Stage 7 – PPO controller (original report, one full mission with α = 0.35)
 
 | Metric | Result |
 |---|---|
@@ -51,11 +51,37 @@ Two simulators are used:
 | Mission length | 1,999 / 2,000 steps |
 | Policy | PPO checkpoint at 2,380,000 steps (best evaluation reward 21,091.84) |
 
-Training ran to ~4.37 M steps on 8 parallel CPU environments. Evaluation reward peaked at 2.38 M; after that the action standard deviation grew from 1.25 to 12.8 (entropy runaway) without reward gains, so the 2.38 M checkpoint is the final policy. `models/ppo_multi_drone_final.zip`, `models/best_model_multi/best_model.zip` and `models/checkpoints_multi/ppo_multi_drone_2380000_steps.zip` contain identical weights.
+Training ran to ~4.37 M steps on 8 parallel CPU environments. Evaluation reward peaked at 2.38 M; after that the action standard deviation grew from 1.25 to 12.8 (entropy runaway) without reward gains, so the 2.38 M checkpoint is the final policy. The 216 "collisions" above count drone-drone close passes together with obstacle hits; the 10-seed evaluation below reports them separately. `models/ppo_multi_drone_final.zip`, `models/best_model_multi/best_model.zip` and `models/checkpoints_multi/ppo_multi_drone_2380000_steps.zip` contain identical weights.
 
 ### Stage 8 – sensor-aware PPO
 
-_Results will be added here after training and evaluation (4 configurations × several seeds: Stage 7 vs Stage 8 policy, each with α = 0 and α = 0.35)._
+The policy input grows from 84 to 156 values: per drone, 8 LiDAR sectors, 1 ultrasonic range and 3 accelerometer axes are added to the 14 state values. The Stage 7 network was widened (Net2Net-style warm start: sensor weights start at zero, so the new policy starts as the Stage 7 policy) and fine-tuned for 2.05 M steps with a proximity penalty and a LiDAR-based safety override. A copy trained from zero was run for comparison.
+
+**Final evaluation**: 13 setups on the same 10 seeds (100–109), 2,000-step missions. Means shown; full table with standard deviations in `results/stage8/eval_summary.md`, per-seed values in `eval_episodes.csv`.
+
+| Setup | Coverage % | Steps to 95 % (seeds reaching it) | Obstacle hits | Close passes (< 1.8 m) | Safety overrides |
+|---|---|---|---|---|---|
+| Stage 7, exact-position safety, α = 0 | 99.52 | 871 (10/10) | 10.7 | 53.8 | 442 |
+| Stage 7, LiDAR safety, α = 0 | 98.89 | 1,172 (10/10) | 4.3 | 48.8 | 1,341 |
+| Stage 7, LiDAR safety, α = 0.1 | 98.69 | 1,200 (10/10) | 1.7 | 45.3 | 1,252 |
+| Stage 7, LiDAR safety, α = 0.2 | 97.67 | 1,402 (10/10) | 0.3 | 33.7 | 1,151 |
+| Stage 7, LiDAR safety, α = 0.35 | 87.92 | – (0/10) | 0.0 | 41.5 | 773 |
+| Stage 8 trained from zero, α = 0 | 88.46 | 1,845 (4/10) | 0.1 | 115.2 | 1,067 |
+| Stage 8 warm start, best checkpoint (1.4 M), α = 0 | 98.77 | 1,269 (10/10) | 0.2 | 61.3 | 1,348 |
+| Stage 8 warm start, best checkpoint (1.4 M), α = 0.1 | 96.16 | 1,294 (7/10) | 1.5 | 42.2 | 1,545 |
+| Stage 8 warm start, last checkpoint (2.05 M), α = 0 | 98.66 | 1,189 (10/10) | 6.2 | 52.9 | 1,390 |
+| **Final system: Stage 8 last checkpoint + Firefly + Raven, α = 0.1** | **98.61** | **1,208 (10/10)** | **1.8** | **75.3** | **1,260** |
+
+Findings (paired Wilcoxon tests over the 10 seeds):
+
+- **Warm start vs. training from zero**: +10.3 coverage points, better on 10/10 seeds (p = 0.002); 54 fewer close passes (p = 0.01).
+- **Stage 8 vs. Stage 7 with the same LiDAR safety** (α = 0): no significant difference in coverage (p = 0.70) or obstacle hits (p = 0.5). The sensor policy keeps Stage 7's performance while reading its own sensors; it is not measurably safer.
+- **LiDAR vs. exact-position safety**: no significant difference in hits or close passes; the LiDAR rule intervenes ~3× more often and the survey is slower.
+- **Blend weight α**: 0.1 vs. 0 is not significantly different; 0.35 costs ~11 coverage points on every seed (p = 0.002). Higher α lowers obstacle hits, so α trades coverage for safety.
+- The final system uses the last Stage 8 checkpoint because it reached 95 % on 10/10 seeds at α = 0.1 (the best-by-training-eval checkpoint reached 7/10). This choice was made on the evaluation seeds, so the final-system numbers are slightly optimistic.
+- Earlier 2–3 seed tests suggested "0 obstacle hits" and "LiDAR safety cuts close passes from 55 to 13"; neither held on 10 seeds.
+
+Charts: `results/stage8/coverage_over_time.png`, `safety_breakdown.png`, `alpha_sweep.png`.
 
 ### Media
 
@@ -63,6 +89,7 @@ _Results will be added here after training and evaluation (4 configurations × s
 |---|---|
 | `media/drone_coverage.mp4` | Foundation system (FA/RA sweep with autopilot), before PPO training |
 | `media/drone_coverage_hierarchical.gif` | Stage 7: trained PPO + FA + RA blended mission |
+| `media/sensor_ppo_mission.mp4` | Stage 8 final system: sensor PPO + FA + RA (α = 0.1), LiDAR rays, ultrasonic, safety overrides and drone-1 radar drawn |
 | `media/interactive_3d_view.html` | Rotatable 3-D view of a mission (download and open in a browser) |
 
 ---
@@ -113,8 +140,10 @@ python src/visualize_multi_drone_hierarchical.py --blend-alpha 0.35
 python src/visualize_multi_drone_hierarchical.py --blend-alpha 0.0   # pure PPO
 
 # Stage 8
-python test_sensor_env.py                                  # environment checks
-python train_sensor_ppo.py --timesteps 3000000 --n-envs 8  # train sensor-aware PPO
+python test_sensor_env.py                                              # environment checks
+python train_sensor_ppo.py --init-from-stage7 --timesteps 6000000 --n-envs 8   # warm-start training (stopped at 2.05 M)
+python evaluate_final.py                                               # 13 setups x 10 seeds -> results/stage8/
+python visualize_sensors.py --policy s8f --alpha 0.1                   # final-system video
 ```
 
 Note: `train_multi_drone_ppo_fast.py` (Stage 7) regenerates a random obstacle map every episode and writes it to `dataset/static_obstacles.npy`. Back that file up before re-running it. The Stage 8 trainer generates maps in memory and never writes it.
@@ -168,6 +197,9 @@ ros2 topic echo /whiteboard/fused_state --once
 - Gazebo cannot run the 6-drone mission in real time on the development laptop: 6 × (camera + 2 GPU LiDARs) = 18 rendered viewpoints per frame on an integrated GPU through WSL2. Gazebo is used to verify behaviour; quantified results come from the NumPy environment with the same policy.
 - Camera fusion is a mean-RGB summary, not object detection. Camera, gyroscope and magnetometer are not policy inputs, because the NumPy environment has no images or attitude dynamics to simulate them faithfully.
 - FA/RA influence PPO by inference-time blending only.
+- With 10 seeds, the sensor inputs did not significantly reduce obstacle hits or close passes compared with Stage 7 + LiDAR safety.
+- The final checkpoint was chosen on the evaluation seeds; a fresh seed set would give an unbiased estimate.
+- The ROS 2 sensor node (`ppo_sensor_inference_node.py`) loads the final (last) checkpoint by default (set `S8_CHECKPOINT=best` for the 1.4 M one); it has been unit-tested but not yet run in a live Gazebo mission.
 - Battery and wind values in the live ROS 2 controller are placeholders (no battery telemetry node, no wind sensor).
 
 ## Future work

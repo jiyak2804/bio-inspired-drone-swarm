@@ -59,21 +59,31 @@ if [[ -d "$KIT/docs" ]];       then cp -r "$KIT/docs/." "$R/docs/"; fi
 # ---- Stage 8 ---------------------------------------------------------------
 STAGE8_FILES=("$R/Drone_Navigation-main/src/sensor_drone_env.py" "$R/Drone_Navigation-main/train_sensor_ppo.py"
               "$R/Drone_Navigation-main/test_sensor_env.py" "$R/Drone_Navigation-main/evaluate_final.py"
-              "$R/Drone_Navigation-main/visualize_sensors.py")
+              "$R/Drone_Navigation-main/visualize_sensors.py"
+              "$R/ros2/drone_coverage_ros/nodes/ppo_sensor_inference_node.py")
 if [[ "$MODE" == "stage7" ]]; then
   rm -f "${STAGE8_FILES[@]}"
-  rm -rf "$R/Drone_Navigation-main/models/sensor_ppo" "$R/results/stage8"
+  rm -rf "$R/Drone_Navigation-main/models/sensor_ppo" "$R/Drone_Navigation-main/models/sensor_ppo_scratch" "$R/results/stage8"
   echo "Stage 7 baseline synced (Stage 8 files left out)."
 else
   S="$T/models/sensor_ppo"
   if [[ -d "$S/best_model" ]]; then
     mkdir -p "$R/Drone_Navigation-main/models/sensor_ppo/best_model" "$R/results/stage8"
     cp "$S"/best_model/* "$R/Drone_Navigation-main/models/sensor_ppo/best_model/"
-    for f in evaluations.npz train_episodes.csv; do
+    for f in evaluations.npz train_episodes.csv sensor_ppo_final.zip sensor_ppo_vecnorm_final.pkl; do
       if [[ -f "$S/$f" ]]; then cp "$S/$f" "$R/Drone_Navigation-main/models/sensor_ppo/"; fi
     done
   fi
+  SS="$T/models/sensor_ppo_scratch"
+  if [[ -d "$SS/best_model" ]]; then          # first Stage 8 attempt (trained from zero), kept for the record
+    mkdir -p "$R/Drone_Navigation-main/models/sensor_ppo_scratch/best_model"
+    cp "$SS"/best_model/* "$R/Drone_Navigation-main/models/sensor_ppo_scratch/best_model/"
+    for f in evaluations.npz train_episodes.csv; do
+      if [[ -f "$SS/$f" ]]; then cp "$SS/$f" "$R/Drone_Navigation-main/models/sensor_ppo_scratch/"; fi
+    done
+  fi
   if [[ -d "$T/results" ]]; then cp -r "$T/results/." "$R/results/"; fi
+  if [[ -d "$T/logs" ]]; then mkdir -p "$R/results/stage8/logs"; cp "$T"/logs/*.log "$R/results/stage8/logs/" 2>/dev/null || true; fi
   for f in "$T"/models/*sensor*.mp4 "$T"/models/*sensor*.gif; do
     if [[ -f "$f" ]]; then cp "$f" "$R/media/"; fi
   done
